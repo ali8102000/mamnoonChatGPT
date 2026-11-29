@@ -104,9 +104,10 @@ system_blocker_terms = (
     "system ui isn't responding",
     "settings isn't responding",
     "system process isn't responding",
+    "quickstep isn't responding",
 )
 if any(term in all_text for term in system_blocker_terms):
-    print("BLOCKED: Android system UI or Settings became unresponsive before app navigation could be inspected.")
+    print("BLOCKED: Android system UI, Settings, or Quickstep launcher became unresponsive before app navigation could be inspected.")
     raise SystemExit(3)
 if any(term in all_text for term in gate_terms):
     raise SystemExit(2)
@@ -119,7 +120,7 @@ if [ "$gate_status" -eq 2 ]; then
   echo "BLOCKED: emulator is at governorate/login gate; provide a test session before navigation can be verified."
   exit 2
 elif [ "$gate_status" -eq 3 ]; then
-  echo "BLOCKED: Android System UI or Settings is unresponsive; this run cannot determine whether app navigation is working."
+  echo "BLOCKED: Android System UI, Settings, or Quickstep launcher is unresponsive; this run cannot determine whether app navigation is working."
   exit 1
 elif [ "$gate_status" -ne 0 ]; then
   echo "FAIL: bottom navigation is absent and no known startup gate was detected."
