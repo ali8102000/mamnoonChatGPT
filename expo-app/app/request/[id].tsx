@@ -142,7 +142,7 @@ function TaxiCarMarker({ coordinate, heading, imageSource, imageUri }: { coordin
     animatedCoordinate.timing({
       latitude: coordinate.latitude,
       longitude: coordinate.longitude,
-      duration: 1200,
+      duration: 1000,
       useNativeDriver: false,
     } as any).start();
   }, [coordinate.latitude, coordinate.longitude, animatedCoordinate]);
@@ -1057,6 +1057,28 @@ export default function RequestDetail() {
   ]);
 
 
+  // Keep the live map aligned with the provider's real travel direction.
+  // Location publishing remains owned by this request screen/background tracker.
+  useEffect(() => {
+    if (!acceptedMapMode || !providerLiveLocation || !driverLocationFresh) return;
+    const heading = Number(providerLiveLocation.heading);
+    acceptedMapRef.current?.animateCamera({
+      center: {
+        latitude: providerLiveLocation.latitude,
+        longitude: providerLiveLocation.longitude,
+      },
+      pitch: 45,
+      heading: Number.isFinite(heading) ? (heading + 360) % 360 : 0,
+      zoom: 16,
+    }, { duration: 1000 });
+  }, [
+    acceptedMapMode,
+    providerLiveLocation?.latitude,
+    providerLiveLocation?.longitude,
+    providerLiveLocation?.heading,
+    driverLocationFresh,
+  ]);
+
   useEffect(() => {
     if (!isCustomer || !request || request.status !== "accepted" ||
         !driverLocationFresh || !otherLocation || request.pickup_lat == null || request.pickup_lng == null) {
@@ -1621,6 +1643,7 @@ export default function RequestDetail() {
             }}
             showsUserLocation={request.type !== "taxi"}
             showsCompass
+            pitchEnabled
             showsTraffic
             toolbarEnabled={false}
             scrollEnabled
@@ -1629,8 +1652,8 @@ export default function RequestDetail() {
           >
             {roadRoutePoints.length > 1 && (
               <>
-                <Polyline coordinates={roadRoutePoints} strokeColor="#FFFFFF" strokeWidth={11} lineCap="round" lineJoin="round" />
-                <Polyline coordinates={roadRoutePoints} strokeColor="#0B63CE" strokeWidth={6} lineCap="round" lineJoin="round" />
+                <Polyline coordinates={roadRoutePoints} strokeColor="#3B0764" strokeWidth={11} lineCap="round" lineJoin="round" />
+                <Polyline coordinates={roadRoutePoints} strokeColor="#6D28D9" strokeWidth={6} lineCap="round" lineJoin="round" />
                 {roadTrafficSegments.map((segment, index) => {
                   const segmentPoints = roadRoutePoints.slice(segment.startIndex, segment.endIndex);
                   if (segmentPoints.length < 2) return null;
@@ -1640,7 +1663,7 @@ export default function RequestDetail() {
               </>
             )}
             {providerRoutePoints.length > 1 && (
-              <Polyline coordinates={providerRoutePoints} strokeColor="#D6A43B" strokeWidth={5} geodesic />
+              <Polyline coordinates={providerRoutePoints} strokeColor="#F87171" strokeWidth={5} geodesic />
             )}
             {request.type === "taxi" ? (
               <>
