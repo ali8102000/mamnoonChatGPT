@@ -158,6 +158,24 @@ export default function AuthScreen() {
     }
   }
 
+  async function resendOtp() {
+    if (!pendingPhoneChange) {
+      await sendOtp();
+      return;
+    }
+    if (busy) return;
+    setBusy(true);
+    try {
+      const { error } = await supabase.auth.updateUser({ phone: normalizePhone(phone) });
+      if (error) throw error;
+      Alert.alert("تم إرسال الرمز", "أعدنا إرسال رمز ربط الحساب إلى هاتفك.");
+    } catch (error) {
+      Alert.alert("تعذّر إعادة الإرسال", error instanceof Error ? error.message : "حاول مرة ثانية.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function verifyOtp() {
     if (busy) return;
     const normalized = normalizePhone(toEnglishDigits(phone));
@@ -323,10 +341,10 @@ export default function AuthScreen() {
                 <RealInput value={otp} onChangeText={(value) => setOtp(toEnglishDigits(value).replace(/\D/g, "").slice(0, 6))} placeholder="------" keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="sms-otp" maxLength={6} style={styles.otpInput} />
               </AuthField>
               <Button title={busy ? "جارٍ التحقق..." : "تأكيد الرمز والدخول"} onPress={verifyOtp} loading={busy} style={styles.submit} />
-              <Pressable onPress={sendOtp} disabled={busy} style={styles.resend}>
+              <Pressable onPress={resendOtp} disabled={busy} style={styles.resend}>
                 <Text style={styles.textActionLabel}>إعادة إرسال الرمز</Text>
               </Pressable>
-              <Pressable onPress={() => { setStep("details"); setOtp(""); }} disabled={busy} style={styles.resend}>
+              <Pressable onPress={() => { setStep("details"); setOtp(""); setPendingPhoneChange(false); }} disabled={busy} style={styles.resend}>
                 <Text style={styles.textActionLabel}>تغيير رقم الهاتف</Text>
               </Pressable>
             </View>
