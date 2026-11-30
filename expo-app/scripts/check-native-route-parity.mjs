@@ -137,7 +137,7 @@ if (!nativeAuthSource.includes('useState<Mode>("signup")')) {
 }
 if (!nativeAuthSource.includes("supabase.auth.signInWithOtp") ||
     !nativeAuthSource.includes("supabase.auth.verifyOtp") ||
-    !nativeAuthSource.includes('type: "sms"') ||
+    !nativeAuthSource.includes('type: pendingPhoneChange ? "phone_change" : "sms"') ||
     nativeAuthSource.includes("رقم الهاتف أو البريد")) {
   missing.push("Native customer auth must use phone SMS OTP instead of the legacy combined phone/email password login.");
 }
