@@ -86,7 +86,7 @@ export default function AuthScreen() {
         Alert.alert("الاسم مطلوب", "أدخل الاسم الكامل قبل إرسال رمز التحقق.");
         return;
       }
-      if (contactEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contactEmail)) {
+      if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
         Alert.alert("البريد غير صحيح", "راجع البريد الإلكتروني أو اتركه فارغاً.");
         return;
       }
@@ -161,13 +161,13 @@ export default function AuthScreen() {
   async function verifyOtp() {
     if (busy) return;
     const normalized = normalizePhone(toEnglishDigits(phone));
-    const code = toEnglishDigits(otp).replace(/\\D/g, "");
+    const code = toEnglishDigits(otp).replace(/\D/g, "");
     if (!isValidPhone(normalized)) {
       setStep("details");
       Alert.alert("رقم الهاتف غير صحيح", "أعد إدخال رقم هاتف صحيح.");
       return;
     }
-    if (!/^\\d{6}$/.test(code)) {
+    if (!/^\d{6}$/.test(code)) {
       Alert.alert("رمز غير مكتمل", "أدخل رمز التحقق المكوّن من 6 أرقام.");
       return;
     }
@@ -184,7 +184,8 @@ export default function AuthScreen() {
         throw new Error("تم التحقق لكن تعذّر إنشاء جلسة الحساب. حاول مرة ثانية.");
       }
 
-      setPendingPhoneChange(false);\n      const [roleResult, profileResult] = await Promise.all([
+      setPendingPhoneChange(false);
+      const [roleResult, profileResult] = await Promise.all([
         supabase.from("user_roles").select("role").eq("user_id", userId),
         supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle(),
         refresh(),
@@ -319,7 +320,7 @@ export default function AuthScreen() {
                 <Text style={styles.phoneValue}>{phone}</Text>
               </View>
               <AuthField title="رمز التحقق" icon="lock">
-                <RealInput value={otp} onChangeText={(value) => setOtp(toEnglishDigits(value).replace(/\\D/g, "").slice(0, 6))} placeholder="------" keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="sms-otp" maxLength={6} style={styles.otpInput} />
+                <RealInput value={otp} onChangeText={(value) => setOtp(toEnglishDigits(value).replace(/\D/g, "").slice(0, 6))} placeholder="------" keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="sms-otp" maxLength={6} style={styles.otpInput} />
               </AuthField>
               <Button title={busy ? "جارٍ التحقق..." : "تأكيد الرمز والدخول"} onPress={verifyOtp} loading={busy} style={styles.submit} />
               <Pressable onPress={sendOtp} disabled={busy} style={styles.resend}>
