@@ -111,9 +111,14 @@ jobs:
           ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
+          target: google_apis
           arch: x86_64
           profile: pixel_2
-          disable-animations: false
-          emulator-boot-timeout: 900
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -memory 4096 -cores 4
+          force-avd-creation: true
+          disable-animations: true
+          emulator-boot-timeout: 1200
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -no-snapshot -wipe-data
+          cores: 2
+          ram-size: 3072
+          heap-size: 512
           script: bash .github/scripts/android-preview-emulator-smoke.sh
