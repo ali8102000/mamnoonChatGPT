@@ -1,15 +1,14 @@
-import { useState, type ReactNode } from "react";
-import type { Session } from "@supabase/supabase-js";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { router } from "expo-router";
 import {
   View, Text, StyleSheet, ScrollView, Alert, Pressable, Image,
-  KeyboardAvoidingView, Platform,
+  KeyboardAvoidingView, Platform, Modal,
 } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
-import { authProxy, supabase } from "@/lib/supabase";
-import { isValidPhone, normalizePhone, phoneToEmail } from "@/lib/phone";
+import { supabase } from "@/lib/supabase";
+import { isValidPhone, normalizePhone } from "@/lib/phone";
 import { useAuth } from "@/lib/auth-context";
 import { Button, RealInput } from "@/components/ui";
 import { palette, space } from "@/styles/theme";
@@ -17,245 +16,284 @@ import { Image as ExpoImage } from "expo-image";
 import { useCompanyBranding } from "@/lib/company-branding";
 
 type Mode = "signup" | "login";
-type AuthSessionTokens = Pick<Session, "access_token" | "refresh_token">;
+type Step = "details" | "otp";
 type AuthIconName = "user" | "phone" | "mail" | "lock";
+
+function toEnglishDigits(value: string) {
+  return value.replace(/[٠-٩۰-۹]/g, (digit) =>
+    String("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹".indexOf(digit) % 10),
+  );
+}
 
 export default function AuthScreen() {
   const [mode, setMode] = useState<Mode>("signup");
-  const [identifier, setIdentifier] = useState("");
+  const [step, setStep] = useState<Step>("details");
   const [phone, setPhone] = useState("");
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
-  const [password, setPassword] = useState("");
+  const [otp, setOtp] = useState("");
   const [busy, setBusy] = useState(false);
+  const [adminVisible, setAdminVisible] = useState(false);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [adminPassword, setAdminPassword] = useState("");
+  const [adminBusy, setAdminBusy] = useState(false);
+  const tapCount = useRef(0);
+  const tapTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const { refresh } = useAuth();
   const { companyName, logoUrl, welcomeMessage, welcomeVisualUrl, welcomeVisualAnimated } = useCompanyBranding();
 
-  async function onSubmit() {
-    if (busy) return;
-    if (password.length < 6) {
-      Alert.alert("تحقق من كلمة المرور", "كلمة المرور يجب أن تكون 6 أحرف على الأقل");
+  useEffect(() => () => {
+    if (tapTimer.current) clearTimeout(tapTimer.current);
+  }, []);
+
+  function handleLogoTap() {
+    tapCount.current += 1;
+    if (tapTimer.current) clearTimeout(tapTimer.current);
+    if (tapCount.current >= 15) {
+      tapCount.current = 0;
+      tapTimer.current = null;
+      setAdminVisible(true);
       return;
+    }
+    tapTimer.current = setTimeout(() => {
+      tapCount.current = 0;
+      tapTimer.current = null;
+    }, 5000);
+  }
+
+  function changeMode(next: Mode) {
+    setMode(next);
+    setStep("details");
+    setOtp("");
+  }
+
+  async function sendOtp() {
+    if (busy) return;
+    const normalized = normalizePhone(toEnglishDigits(phone));
+    if (!isValidPhone(normalized)) {
+      Alert.alert("رقم الهاتف غير صحيح", "أدخل رقم هاتف عراقي صحيح يبدأ بـ 07.");
+      return;
+    }
+    const contactEmail = email.trim().toLowerCase();
+    if (mode === "signup") {
+      if (name.trim().length < 2) {
+        Alert.alert("الاسم مطلوب", "أدخل الاسم الكامل قبل إرسال رمز التحقق.");
+        return;
+      }
+      if (contactEmail && !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(contactEmail)) {
+        Alert.alert("البريد غير صحيح", "راجع البريد الإلكتروني أو اتركه فارغاً.");
+        return;
+      }
     }
     setBusy(true);
     try {
-      if (mode === "signup") {
-        if (name.trim().length < 2) throw new Error("الرجاء إدخال الاسم الكامل");
-        if (!isValidPhone(phone)) throw new Error("رقم الهاتف غير صالح");
-        const normalized = normalizePhone(phone);
-        const contactEmail = email.trim().toLowerCase();
-        if (contactEmail && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail)) {
-          throw new Error("البريد الإلكتروني غير صالح");
-        }
-        const result = await authProxy<{ session: AuthSessionTokens | null }>("/signup", {
-          email: contactEmail || phoneToEmail(normalized),
-          password,
-          phone: normalized,
-          full_name: name.trim(),
-          contact_email: contactEmail || null,
-        });
-        if (!result.session) throw new Error("تعذّر إكمال التسجيل. حاول مرة أخرى.");
-        const { error } = await supabase.auth.setSession(result.session);
-        if (error) throw error;
-        if (contactEmail) {
-          const { error: metadataError } = await supabase.auth.updateUser({
-            data: { contact_email: contactEmail },
-          });
-          if (metadataError) throw metadataError;
-        }
-        await refresh();
-        router.replace("/home");
-      } else {
-        const id = identifier.trim();
-        if (!id) throw new Error("أدخل رقم الهاتف أو البريد الإلكتروني");
-        const isEmail = id.includes("@");
-        let payload: { phone: string; password: string } | { email: string; password: string };
-        if (isEmail) {
-          const normalizedEmail = id.toLowerCase();
-          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(normalizedEmail)) {
-            throw new Error("البريد الإلكتروني غير صالح");
-          }
-          payload = { email: normalizedEmail, password };
-        } else {
-          if (!isValidPhone(id)) throw new Error("رقم الهاتف غير صالح");
-          payload = { phone: normalizePhone(id), password };
-        }
-        const result = await authProxy<{ session: AuthSessionTokens | null }>("/login", payload);
-        if (!result.session) throw new Error("تعذر إنشاء جلسة تسجيل الدخول");
-        const { data: sessionData, error } = await supabase.auth.setSession(result.session);
-        if (error) throw error;
-        const userId = sessionData.session?.user.id;
-        const roleRowsPromise = userId
-          ? supabase.from("user_roles").select("role").eq("user_id", userId)
-          : Promise.resolve({ data: [] as { role: string }[] });
-        // Load the bootstrap role and the remaining account profile at the same time.
-        const [roleResult] = await Promise.all([roleRowsPromise, refresh()]);
-        if (roleResult.data?.some((row) => row.role === "super_admin")) {
-          router.replace("/admin/bootstrap");
-        } else {
-          router.replace("/");
-        }
-      }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "حدث خطأ";
-      if (/Failed to fetch|NetworkError/i.test(msg)) {
-        Alert.alert("الاتصال غير متاح", "تحقق من اتصال الإنترنت وحاول مرة ثانية.");
-      } else if (/already registered|User already/i.test(msg)) {
-        Alert.alert("الحساب موجود", "هذا الحساب مسجّل مسبقاً. أدخل كلمة المرور لتسجيل الدخول.");
-        setIdentifier(phone || email);
-        setMode("login");
-      } else if (/Invalid login|Invalid credentials/i.test(msg)) {
-        Alert.alert("تعذر الدخول", "بيانات الدخول غير صحيحة.");
-      } else {
-        Alert.alert("تعذر إكمال العملية", msg);
-      }
+      const { error } = await supabase.auth.signInWithOtp({
+        phone: normalized,
+        options: {
+          shouldCreateUser: mode === "signup",
+          data: mode === "signup"
+            ? { phone: normalized, full_name: name.trim(), contact_email: contactEmail || null }
+            : { phone: normalized },
+        },
+      });
+      if (error) throw error;
+      setPhone(normalized);
+      setOtp("");
+      setStep("otp");
+      Alert.alert("تم إرسال الرمز", "أرسلنا رمز التحقق برسالة نصية إلى رقم هاتفك.");
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "تعذّر إرسال رمز التحقق.";
+      Alert.alert(
+        "تعذّر إرسال الرمز",
+        /sms|phone provider|not configured|provider/i.test(message)
+          ? "خدمة الرسائل النصية غير مهيأة في إعدادات Supabase. لم يتم إنشاء جلسة دخول."
+          : message,
+      );
     } finally {
       setBusy(false);
     }
   }
 
+  async function verifyOtp() {
+    if (busy) return;
+    const normalized = normalizePhone(toEnglishDigits(phone));
+    const code = toEnglishDigits(otp).replace(/\\D/g, "");
+    if (!isValidPhone(normalized)) {
+      setStep("details");
+      Alert.alert("رقم الهاتف غير صحيح", "أعد إدخال رقم هاتف صحيح.");
+      return;
+    }
+    if (!/^\\d{6}$/.test(code)) {
+      Alert.alert("رمز غير مكتمل", "أدخل رمز التحقق المكوّن من 6 أرقام.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { data, error } = await supabase.auth.verifyOtp({
+        phone: normalized,
+        token: code,
+        type: "sms",
+      });
+      if (error) throw error;
+      const userId = data.user?.id ?? data.session?.user.id;
+      if (!userId || !data.session) {
+        throw new Error("تم التحقق لكن تعذّر إنشاء جلسة الحساب. حاول مرة ثانية.");
+      }
+
+      const [roleResult, profileResult] = await Promise.all([
+        supabase.from("user_roles").select("role").eq("user_id", userId),
+        supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle(),
+        refresh(),
+      ]);
+      if (roleResult.error) throw roleResult.error;
+      if (profileResult.error) throw profileResult.error;
+
+      const roles = (roleResult.data ?? []).map((row) => row.role);
+      if (roles.includes("super_admin")) {
+        router.replace("/admin/bootstrap");
+      } else if (roles.includes("admin")) {
+        router.replace("/admin");
+      } else if (!String(profileResult.data?.full_name ?? "").trim()) {
+        router.replace("/profile");
+      } else {
+        router.replace("/");
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : "رمز التحقق غير صحيح أو منتهي الصلاحية.";
+      Alert.alert("فشل التحقق", message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function signInAdmin() {
+    if (adminBusy) return;
+    const emailValue = adminEmail.trim().toLowerCase();
+    if (!emailValue || !adminPassword) {
+      Alert.alert("بيانات ناقصة", "أدخل بريد الإدارة وكلمة المرور.");
+      return;
+    }
+    setAdminBusy(true);
+    try {
+      const { data, error } = await supabase.auth.signInWithPassword({
+        email: emailValue,
+        password: adminPassword,
+      });
+      if (error) throw error;
+      const userId = data.user?.id;
+      if (!userId) throw new Error("تعذّر تحديد حساب الإدارة.");
+      const { data: roleRows, error: roleError } = await supabase
+        .from("user_roles")
+        .select("role")
+        .eq("user_id", userId);
+      if (roleError) throw roleError;
+      const roles = (roleRows ?? []).map((row) => row.role);
+      if (!roles.includes("admin") && !roles.includes("super_admin")) {
+        await supabase.auth.signOut();
+        throw new Error("هذا الحساب لا يملك صلاحية الإدارة.");
+      }
+      await refresh();
+      setAdminVisible(false);
+      setAdminPassword("");
+      router.replace(roles.includes("super_admin") ? "/admin/bootstrap" : "/admin");
+    } catch (error) {
+      Alert.alert("تعذّر دخول الإدارة", error instanceof Error ? error.message : "بيانات الدخول غير صحيحة.");
+    } finally {
+      setAdminBusy(false);
+    }
+  }
+
   const isSignup = mode === "signup";
+  const brandMark = logoUrl
+    ? <Image source={{ uri: logoUrl }} style={styles.companyLogo} resizeMode="contain" />
+    : <LinearGradient colors={[palette.brand, palette.brandGlow]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.brandMark}><Text style={styles.brandLetter}>م</Text></LinearGradient>;
 
   return (
     <SafeAreaView style={styles.safe}>
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior={Platform.OS === "ios" ? "padding" : undefined}
-      >
-        <ScrollView
-          contentContainerStyle={styles.content}
-          keyboardShouldPersistTaps="handled"
-          showsVerticalScrollIndicator={false}
-        >
+      <KeyboardAvoidingView style={styles.flex} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
           <View style={styles.brandTop}>
             {welcomeVisualUrl ? <ExpoImage source={{ uri: welcomeVisualUrl }} style={styles.companyWelcomeVisual} contentFit="contain" autoplay={welcomeVisualAnimated} /> : null}
-            {logoUrl ? (
-              <Image source={{ uri: logoUrl }} style={styles.companyLogo} resizeMode="contain" />
-            ) : (
-              <LinearGradient colors={[palette.brand, palette.brandGlow]} start={{ x: 0, y: 0 }} end={{ x: 1, y: 1 }} style={styles.brandMark}>
-                <Text style={styles.brandLetter}>م</Text>
-              </LinearGradient>
-            )}
+            <Pressable onPress={handleLogoTap} accessibilityRole="image" accessibilityLabel="شعار ممنون">
+              {brandMark}
+            </Pressable>
             <Text style={styles.brandName}>{companyName}</Text>
             <Text style={styles.brandCaption}>{welcomeMessage}</Text>
           </View>
 
-          <View style={styles.modeSwitch}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: isSignup }}
-              onPress={() => setMode("signup")}
-              style={[styles.modeOption, isSignup && styles.modeOptionActive]}
-            >
-              <Text style={[styles.modeText, isSignup && styles.modeTextActive]}>حساب جديد</Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityState={{ selected: !isSignup }}
-              onPress={() => setMode("login")}
-              style={[styles.modeOption, !isSignup && styles.modeOptionActive]}
-            >
-              <Text style={[styles.modeText, !isSignup && styles.modeTextActive]}>تسجيل دخول</Text>
-            </Pressable>
-          </View>
+          {step === "details" ? (
+            <>
+              <View style={styles.modeSwitch}>
+                <Pressable accessibilityRole="button" accessibilityState={{ selected: isSignup }} onPress={() => changeMode("signup")} style={[styles.modeOption, isSignup && styles.modeOptionActive]}>
+                  <Text style={[styles.modeText, isSignup && styles.modeTextActive]}>حساب جديد</Text>
+                </Pressable>
+                <Pressable accessibilityRole="button" accessibilityState={{ selected: !isSignup }} onPress={() => changeMode("login")} style={[styles.modeOption, !isSignup && styles.modeOptionActive]}>
+                  <Text style={[styles.modeText, !isSignup && styles.modeTextActive]}>تسجيل دخول</Text>
+                </Pressable>
+              </View>
 
-          <View style={styles.form}>
-            {isSignup ? (
-              <>
-                <AuthField title="الاسم الكامل" icon="user">
-                  <RealInput
-                    value={name}
-                    onChangeText={setName}
-                    placeholder="مثال: أحمد محمد"
-                    autoCapitalize="words"
-                    textContentType="name"
-                    maxLength={100}
-                    style={styles.inputRtl}
-                  />
-                </AuthField>
+              <View style={styles.form}>
+                <Text style={styles.heading}>{isSignup ? "إنشاء حساب جديد" : "تسجيل الدخول برقم الهاتف"}</Text>
+                <Text style={styles.description}>أدخل رقم هاتفك وسنرسل لك رمز تحقق برسالة نصية.</Text>
+                {isSignup ? (
+                  <>
+                    <AuthField title="الاسم الكامل" icon="user">
+                      <RealInput value={name} onChangeText={setName} placeholder="مثال: أحمد محمد" autoCapitalize="words" textContentType="name" maxLength={100} style={styles.inputRtl} />
+                    </AuthField>
+                    <AuthField title="البريد الإلكتروني" hint="اختياري" icon="mail">
+                      <RealInput value={email} onChangeText={setEmail} placeholder="you@example.com" keyboardType="email-address" autoCapitalize="none" textContentType="emailAddress" maxLength={255} style={styles.inputLtr} />
+                    </AuthField>
+                  </>
+                ) : null}
                 <AuthField title="رقم الهاتف" icon="phone">
-                  <RealInput
-                    value={phone}
-                    onChangeText={setPhone}
-                    placeholder="07XXXXXXXXX"
-                    keyboardType="phone-pad"
-                    textContentType="telephoneNumber"
-                    maxLength={30}
-                    style={styles.inputLtr}
-                  />
+                  <RealInput value={phone} onChangeText={(value) => setPhone(toEnglishDigits(value))} placeholder="07XXXXXXXXX" keyboardType="phone-pad" textContentType="telephoneNumber" autoComplete="tel" maxLength={30} style={styles.inputLtr} />
                 </AuthField>
-                <AuthField title="البريد الإلكتروني" hint="اختياري" icon="mail">
-                  <RealInput
-                    value={email}
-                    onChangeText={setEmail}
-                    placeholder="you@example.com"
-                    keyboardType="email-address"
-                    autoCapitalize="none"
-                    textContentType="emailAddress"
-                    maxLength={255}
-                    style={styles.inputLtr}
-                  />
-                </AuthField>
-              </>
-            ) : (
-              <AuthField title="رقم الهاتف أو البريد" icon="phone">
-                <RealInput
-                  value={identifier}
-                  onChangeText={setIdentifier}
-                  placeholder="07XXXXXXXXX أو البريد"
-                  keyboardType="default"
-                  autoCapitalize="none"
-                  autoComplete="username"
-                  style={styles.inputLtr}
-                />
+                <Text style={styles.hint}>سيُحوّل الرقم تلقائياً إلى الصيغة الدولية ‎+964 عند الإرسال.</Text>
+                <Button title={busy ? "جارٍ إرسال الرمز..." : "إرسال رمز التحقق"} onPress={sendOtp} loading={busy} style={styles.submit} />
+              </View>
+            </>
+          ) : (
+            <View style={styles.form}>
+              <Text style={styles.heading}>تأكيد رقم الهاتف</Text>
+              <Text style={styles.description}>أدخل رمز التحقق المكوّن من 6 أرقام الذي وصلك برسالة نصية.</Text>
+              <View style={styles.field}>
+                <Text style={styles.fieldLabel}>رقم الهاتف</Text>
+                <Text style={styles.phoneValue}>{phone}</Text>
+              </View>
+              <AuthField title="رمز التحقق" icon="lock">
+                <RealInput value={otp} onChangeText={(value) => setOtp(toEnglishDigits(value).replace(/\\D/g, "").slice(0, 6))} placeholder="------" keyboardType="number-pad" textContentType="oneTimeCode" autoComplete="sms-otp" maxLength={6} style={styles.otpInput} />
               </AuthField>
-            )}
-
-            <AuthField title="كلمة المرور" icon="lock">
-              <RealInput
-                value={password}
-                onChangeText={setPassword}
-                placeholder="••••••"
-                secureTextEntry
-                autoCapitalize="none"
-                textContentType={isSignup ? "newPassword" : "password"}
-                returnKeyType="done"
-                onSubmitEditing={onSubmit}
-                maxLength={128}
-                style={styles.inputLtr}
-              />
-            </AuthField>
-
-            {!isSignup && (
-              <Pressable onPress={() => router.push("/forgot-password")} style={styles.forgotButton}>
-                <Text style={styles.forgotText}>نسيت كلمة المرور؟</Text>
+              <Button title={busy ? "جارٍ التحقق..." : "تأكيد الرمز والدخول"} onPress={verifyOtp} loading={busy} style={styles.submit} />
+              <Pressable onPress={sendOtp} disabled={busy} style={styles.resend}>
+                <Text style={styles.textActionLabel}>إعادة إرسال الرمز</Text>
               </Pressable>
-            )}
-
-            <Button
-              title={busy ? "جارٍ المتابعة..." : isSignup ? "إنشاء الحساب" : "تسجيل الدخول"}
-              onPress={onSubmit}
-              loading={busy}
-              style={styles.submit}
-            />
-          </View>
+              <Pressable onPress={() => { setStep("details"); setOtp(""); }} disabled={busy} style={styles.resend}>
+                <Text style={styles.textActionLabel}>تغيير رقم الهاتف</Text>
+              </Pressable>
+            </View>
+          )}
         </ScrollView>
       </KeyboardAvoidingView>
+
+      <Modal visible={adminVisible} transparent animationType="fade" onRequestClose={() => setAdminVisible(false)}>
+        <View style={styles.modalBackdrop}>
+          <View style={styles.adminCard}>
+            <Text style={styles.adminTitle}>دخول الإدارة</Text>
+            <Text style={styles.adminDescription}>هذه الواجهة مخصصة لحسابات الإدارة المصرّح بها فقط.</Text>
+            <RealInput value={adminEmail} onChangeText={setAdminEmail} placeholder="البريد الإلكتروني" keyboardType="email-address" autoCapitalize="none" autoComplete="email" style={styles.inputLtr} />
+            <RealInput value={adminPassword} onChangeText={setAdminPassword} placeholder="كلمة المرور" secureTextEntry autoCapitalize="none" style={[styles.inputLtr, styles.adminPassword]} />
+            <Button title="دخول لوحة الإدارة" onPress={signInAdmin} loading={adminBusy} style={styles.submit} />
+            <Pressable onPress={() => { setAdminVisible(false); setAdminPassword(""); }} style={styles.cancelAdmin}>
+              <Text style={styles.textActionLabel}>إلغاء</Text>
+            </Pressable>
+          </View>
+        </View>
+      </Modal>
     </SafeAreaView>
   );
 }
 
-function AuthField({
-  title,
-  hint,
-  icon,
-  children,
-}: {
-  title: string;
-  hint?: string;
-  icon: AuthIconName;
-  children: ReactNode;
-}) {
+function AuthField({ title, hint, icon, children }: { title: string; hint?: string; icon: AuthIconName; children: ReactNode }) {
   return (
     <View style={styles.field}>
       <View style={styles.labelRow}>
@@ -271,34 +309,14 @@ function AuthField({
 }
 
 function AuthFieldIcon({ name }: { name: AuthIconName }) {
-  const common = {
-    stroke: palette.muted,
-    strokeWidth: 1.8,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-    fill: "none" as const,
-  };
+  const common = { stroke: palette.muted, strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, fill: "none" as const };
   return (
     <View pointerEvents="none" style={styles.inputIcon}>
       <Svg width={20} height={20} viewBox="0 0 24 24">
-        {name === "user" ? (
-          <>
-            <Circle {...common} cx="12" cy="8" r="4" />
-            <Path {...common} d="M4.5 21a7.5 7.5 0 0 1 15 0" />
-          </>
-        ) : name === "phone" ? (
-          <Path {...common} d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.5 2.7a2 2 0 0 1-.6 1.9L7.2 10a16 16 0 0 0 6.8 6.8l1.7-1.8a2 2 0 0 1 1.9-.6l2.7.5a2 2 0 0 1 1.7 2Z" />
-        ) : name === "mail" ? (
-          <>
-            <Rect {...common} x="3" y="5" width="18" height="14" rx="2" />
-            <Path {...common} d="m3 7 9 6 9-6" />
-          </>
-        ) : (
-          <>
-            <Rect {...common} x="4" y="10" width="16" height="11" rx="2" />
-            <Path {...common} d="M8 10V7a4 4 0 0 1 8 0v3" />
-          </>
-        )}
+        {name === "user" ? <><Circle {...common} cx="12" cy="8" r="4" /><Path {...common} d="M4.5 21a7.5 7.5 0 0 1 15 0" /></>
+          : name === "phone" ? <Path {...common} d="M22 16.9v3a2 2 0 0 1-2.2 2 19.8 19.8 0 0 1-8.6-3.1 19.4 19.4 0 0 1-6-6A19.8 19.8 0 0 1 2.1 4.2 2 2 0 0 1 4.1 2h3a2 2 0 0 1 2 1.7l.5 2.7a2 2 0 0 1-.6 1.9L7.2 10a16 16 0 0 0 6.8 6.8l1.7-1.8a2 2 0 0 1 1.9-.6l2.7.5a2 2 0 0 1 1.7 2Z" />
+          : name === "mail" ? <><Rect {...common} x="3" y="5" width="18" height="14" rx="2" /><Path {...common} d="m3 7 9 6 9-6" /></>
+          : <><Rect {...common} x="4" y="10" width="16" height="11" rx="2" /><Path {...common} d="M8 10V7a4 4 0 0 1 8 0v3" /></>}
       </Svg>
     </View>
   );
@@ -307,76 +325,40 @@ function AuthFieldIcon({ name }: { name: AuthIconName }) {
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: palette.pageCanvas },
   flex: { flex: 1 },
-  content: {
-    flexGrow: 1,
-    width: "100%",
-    maxWidth: 480,
-    alignSelf: "center",
-    paddingHorizontal: space.xl,
-    paddingTop: space.lg,
-    paddingBottom: space.xxl,
-  },
-  welcomeLink: { alignSelf: "flex-start", paddingVertical: 6, marginBottom: 12 },
-  welcomeLinkText: { color: palette.brand, fontSize: 12, fontWeight: "800" },
+  content: { flexGrow: 1, width: "100%", maxWidth: 480, alignSelf: "center", paddingHorizontal: space.xl, paddingTop: space.lg, paddingBottom: space.xxl },
   brandTop: { alignItems: "center", paddingBottom: 24 },
   companyWelcomeVisual: { width: "100%", maxWidth: 320, height: 140, marginBottom: 12 },
   companyLogo: { width: 88, height: 88, borderRadius: 24, backgroundColor: "#FFFFFF", marginBottom: 6 },
-  brandMark: {
-    width: 80,
-    height: 80,
-    borderRadius: 24,
-    alignItems: "center",
-    justifyContent: "center",
-    shadowColor: palette.brand,
-    shadowOpacity: 0.2,
-    shadowRadius: 18,
-    shadowOffset: { width: 0, height: 6 },
-    elevation: 5,
-  },
+  brandMark: { width: 80, height: 80, borderRadius: 24, alignItems: "center", justifyContent: "center", shadowColor: palette.brand, shadowOpacity: 0.2, shadowRadius: 18, shadowOffset: { width: 0, height: 6 }, elevation: 5 },
   brandLetter: { color: palette.white, fontSize: 34, fontWeight: "900" },
   brandName: { color: palette.ink, fontSize: 36, fontWeight: "900", marginTop: 12, letterSpacing: -0.5, width: "100%", maxWidth: 320, textAlign: "center", lineHeight: 44, flexShrink: 1 },
   brandCaption: { color: palette.muted, fontSize: 13, fontWeight: "600", marginTop: 7, width: "100%", maxWidth: 320, textAlign: "center", lineHeight: 24, flexShrink: 1 },
-  modeSwitch: {
-    flexDirection: "row",
-    backgroundColor: palette.surfaceSoft,
-    borderRadius: 12,
-    padding: 6,
-    marginBottom: 28,
-    borderWidth: 1,
-    borderColor: palette.line,
-  },
+  modeSwitch: { flexDirection: "row", backgroundColor: palette.surfaceSoft, borderRadius: 12, padding: 6, marginBottom: 24, borderWidth: 1, borderColor: palette.line },
   modeOption: { flex: 1, minHeight: 48, borderRadius: 9, alignItems: "center", justifyContent: "center" },
   modeOptionActive: { backgroundColor: palette.brand, elevation: 2 },
   modeText: { color: palette.muted, fontSize: 14, fontWeight: "800" },
   modeTextActive: { color: palette.white },
   form: { flex: 1 },
+  heading: { color: palette.ink, fontSize: 20, fontWeight: "900", textAlign: "center", marginBottom: 8 },
+  description: { color: palette.muted, fontSize: 13, fontWeight: "600", lineHeight: 23, textAlign: "center", marginBottom: 24 },
   field: { marginBottom: 20 },
   labelRow: { flexDirection: "row", alignItems: "center", gap: 6, marginBottom: 10 },
   fieldLabel: { color: palette.ink, fontSize: 14, fontWeight: "800" },
   fieldHint: { color: palette.muted, fontSize: 12 },
   inputWrap: { position: "relative", justifyContent: "center" },
   inputIcon: { position: "absolute", left: 14, top: 0, bottom: 0, justifyContent: "center" },
-  inputRtl: {
-    minHeight: 64,
-    borderRadius: 12,
-    paddingLeft: 46,
-    paddingRight: 16,
-    textAlign: "right",
-    fontSize: 16,
-    borderColor: palette.line,
-    backgroundColor: palette.surfaceSoft,
-  },
-  inputLtr: {
-    minHeight: 64,
-    borderRadius: 12,
-    paddingLeft: 46,
-    paddingRight: 16,
-    textAlign: "left",
-    fontSize: 16,
-    borderColor: palette.line,
-    backgroundColor: palette.surfaceSoft,
-  },
-  forgotButton: { alignSelf: "flex-start", paddingVertical: 8, marginTop: -8, marginBottom: 4 },
-  forgotText: { color: palette.brand, fontSize: 12, fontWeight: "800" },
+  inputRtl: { minHeight: 64, borderRadius: 12, paddingLeft: 46, paddingRight: 16, textAlign: "right", fontSize: 16, borderColor: palette.line, backgroundColor: palette.surfaceSoft },
+  inputLtr: { minHeight: 64, borderRadius: 12, paddingLeft: 46, paddingRight: 16, textAlign: "left", fontSize: 16, borderColor: palette.line, backgroundColor: palette.surfaceSoft },
+  otpInput: { minHeight: 64, borderRadius: 12, paddingHorizontal: 16, textAlign: "center", fontSize: 22, letterSpacing: 10, fontWeight: "900", borderColor: palette.line, backgroundColor: palette.surfaceSoft },
+  phoneValue: { color: palette.ink, fontSize: 17, fontWeight: "800", textAlign: "center", paddingVertical: 14, backgroundColor: palette.surfaceSoft, borderRadius: 12 },
+  hint: { color: palette.muted, fontSize: 11, fontWeight: "600", marginTop: 6, lineHeight: 18 },
   submit: { width: "100%", minHeight: 56, borderRadius: 12, marginTop: 8 },
+  resend: { alignSelf: "center", padding: 12 },
+  textActionLabel: { color: palette.brand, fontSize: 13, fontWeight: "800" },
+  modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "center", padding: 24 },
+  adminCard: { width: "100%", maxWidth: 420, alignSelf: "center", backgroundColor: palette.surface, borderRadius: 18, padding: 22, borderWidth: 1, borderColor: palette.line },
+  adminTitle: { color: palette.ink, fontSize: 20, fontWeight: "900", textAlign: "center", marginBottom: 8 },
+  adminDescription: { color: palette.muted, fontSize: 12, lineHeight: 20, textAlign: "center", marginBottom: 18 },
+  adminPassword: { marginTop: 12 },
+  cancelAdmin: { alignSelf: "center", padding: 12 },
 });
