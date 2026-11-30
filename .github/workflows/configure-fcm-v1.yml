@@ -1,0 +1,115 @@
+name: Temporary FCM V1 credential assignment
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/configure-fcm-v1.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  configure:
+    if: github.event.head_commit.message != "[cleanup] remove temporary FCM setup workflow"
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out customer repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22.14.0"
+
+      - name: Install EAS CLI and Expect
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y expect
+          npm install --global yarn@1.22.22 eas-cli@27.11.0
+
+      - name: Prepare the four Expo projects
+        run: |
+          set -euo pipefail
+          ROOT="$RUNNER_TEMP/mamnoon-fcm-projects"
+          mkdir -p "$ROOT"
+          ln -s "$GITHUB_WORKSPACE" "$ROOT/customer"
+          git clone --depth 1 https://github.com/ali8102000/captain-mamnoon.git "$ROOT/captain"
+          git clone --depth 1 https://github.com/ali8102000/usta-mamnoon.git "$ROOT/usta"
+          git clone --depth 1 https://github.com/ali8102000/naql-mamnoon.git "$ROOT/naql"
+
+          for app in customer captain usta naql; do
+            echo "Installing dependencies for $app"
+            cd "$ROOT/$app/expo-app"
+            yarn install --frozen-lockfile --ignore-scripts --non-interactive
+          done
+
+      - name: Assign the saved Firebase key to FCM V1 for all four apps
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          FORCE_COLOR: "0"
+        run: |
+          set -euo pipefail
+          test -n "$EXPO_TOKEN" || {
+            echo "::error::The existing EXPO_TOKEN GitHub secret is missing."
+            exit 1
+          }
+
+          cat > "$RUNNER_TEMP/configure-fcm-v1.exp" <<'EXPECT'
+          set timeout 240
+          set menu_count 0
+          spawn -noecho eas credentials --platform android
+          expect {
+            -re {Which build profile do you want to configure\?} {
+              send "\033\[B\033\[B\r"
+              exp_continue
+            }
+            -re {What do you want to do\?} {
+              incr menu_count
+              if {$menu_count <= 3} {
+                send "\033\[B\r"
+                exp_continue
+              }
+              puts "Unexpected menu before FCM V1 assignment was confirmed."
+              exit 1
+            }
+            -re {Select a Google Service Account Key:} {
+              send "\r"
+              exp_continue
+            }
+            -re {Google Service Account Key assigned to .* for FCM V1} {
+              puts "FCM_V1_ASSIGNMENT_CONFIRMED"
+              send "\003"
+              exit 0
+            }
+            -re {Press any key to continue\.\.\.} {
+              send "\r"
+              exp_continue
+            }
+            -re {There aren't any Google Service Account Keys associated with your account} {
+              puts "No saved Google service-account key was available to assign."
+              exit 1
+            }
+            timeout {
+              puts "Timed out while configuring FCM V1 credentials."
+              exit 1
+            }
+            eof {
+              puts "EAS credentials exited before confirming the FCM V1 assignment."
+              exit 1
+            }
+          }
+          EXPECT
+
+          ROOT="$RUNNER_TEMP/mamnoon-fcm-projects"
+          for app in customer captain usta naql; do
+            cd "$ROOT/$app/expo-app"
+            APP_ID="$(node -p 'require("./app.json").expo.android.package')"
+            echo "::group::Assign FCM V1 for $app ($APP_ID)"
+            EXPECTED_APP_ID="$APP_ID" expect "$RUNNER_TEMP/configure-fcm-v1.exp"
+            echo "::endgroup::"
+          done
+
+          echo "All four Android application identifiers were assigned the saved Firebase service-account key for FCM V1. No Android keystore was changed and no app build was started."
