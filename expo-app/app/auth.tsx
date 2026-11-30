@@ -281,7 +281,7 @@ export default function AuthScreen() {
             <Text style={styles.adminTitle}>دخول الإدارة</Text>
             <Text style={styles.adminDescription}>هذه الواجهة مخصصة لحسابات الإدارة المصرّح بها فقط.</Text>
             <RealInput value={adminEmail} onChangeText={setAdminEmail} placeholder="البريد الإلكتروني" keyboardType="email-address" autoCapitalize="none" autoComplete="email" style={styles.inputLtr} />
-            <RealInput value={adminPassword} onChangeText={setAdminPassword} placeholder="كلمة المرور" secureTextEntry autoCapitalize="none" style={[styles.inputLtr, styles.adminPassword]} />
+            <RealInput value={adminPassword} onChangeText={setAdminPassword} placeholder="كلمة المرور" secureTextEntry autoCapitalize="none" style={{ ...styles.inputLtr, marginTop: 12 }} />
             <Button title="دخول لوحة الإدارة" onPress={signInAdmin} loading={adminBusy} style={styles.submit} />
             <Pressable onPress={() => { setAdminVisible(false); setAdminPassword(""); }} style={styles.cancelAdmin}>
               <Text style={styles.textActionLabel}>إلغاء</Text>
@@ -359,6 +359,5 @@ const styles = StyleSheet.create({
   adminCard: { width: "100%", maxWidth: 420, alignSelf: "center", backgroundColor: palette.surface, borderRadius: 18, padding: 22, borderWidth: 1, borderColor: palette.line },
   adminTitle: { color: palette.ink, fontSize: 20, fontWeight: "900", textAlign: "center", marginBottom: 8 },
   adminDescription: { color: palette.muted, fontSize: 12, lineHeight: 20, textAlign: "center", marginBottom: 18 },
-  adminPassword: { marginTop: 12 },
   cancelAdmin: { alignSelf: "center", padding: 12 },
 });
