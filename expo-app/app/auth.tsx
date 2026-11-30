@@ -7,7 +7,7 @@ import {
 import { SafeAreaView } from "react-native-safe-area-context";
 import { LinearGradient } from "expo-linear-gradient";
 import Svg, { Circle, Path, Rect } from "react-native-svg";
-import { supabase } from "@/lib/supabase";
+import { authProxy, supabase } from "@/lib/supabase";
 import { isValidPhone, normalizePhone } from "@/lib/phone";
 import { useAuth } from "@/lib/auth-context";
 import { Button, RealInput } from "@/components/ui";
@@ -32,6 +32,9 @@ export default function AuthScreen() {
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [otp, setOtp] = useState("");
+  const [legacyLinkVisible, setLegacyLinkVisible] = useState(false);
+  const [legacyPassword, setLegacyPassword] = useState("");
+  const [pendingPhoneChange, setPendingPhoneChange] = useState(false);
   const [busy, setBusy] = useState(false);
   const [adminVisible, setAdminVisible] = useState(false);
   const [adminEmail, setAdminEmail] = useState("");
@@ -65,6 +68,9 @@ export default function AuthScreen() {
     setMode(next);
     setStep("details");
     setOtp("");
+    setLegacyLinkVisible(false);
+    setLegacyPassword("");
+    setPendingPhoneChange(false);
   }
 
   async function sendOtp() {
@@ -114,6 +120,44 @@ export default function AuthScreen() {
     }
   }
 
+  async function linkLegacyAccount() {
+    if (busy) return;
+    const normalized = normalizePhone(toEnglishDigits(phone));
+    if (!isValidPhone(normalized)) {
+      Alert.alert("رقم الهاتف غير صحيح", "أدخل رقم الهاتف المرتبط بحسابك السابق.");
+      return;
+    }
+    if (legacyPassword.length < 6) {
+      Alert.alert("كلمة المرور مطلوبة", "أدخل كلمة مرور حسابك السابق لمرة واحدة حتى نربطه برمز التحقق.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const result = await authProxy<{ session: { access_token: string; refresh_token: string } | null }>("/login", {
+        phone: normalized,
+        password: legacyPassword,
+      });
+      if (!result.session) throw new Error("تعذّر التحقق من الحساب السابق.");
+      const { error: sessionError } = await supabase.auth.setSession(result.session);
+      if (sessionError) throw sessionError;
+
+      // Link the verified phone identity to the existing user. Supabase sends
+      // a phone_change OTP; verifying it preserves the existing user ID/data.
+      const { error: phoneError } = await supabase.auth.updateUser({ phone: normalized });
+      if (phoneError) throw phoneError;
+      setPhone(normalized);
+      setLegacyPassword("");
+      setPendingPhoneChange(true);
+      setOtp("");
+      setStep("otp");
+      Alert.alert("تأكيد ربط الحساب", "أرسلنا رمزاً إلى هاتفك. أدخله حتى يبقى حسابك السابق وبياناتك كما هي.");
+    } catch (error) {
+      Alert.alert("تعذّر ربط الحساب", error instanceof Error ? error.message : "راجع رقم الهاتف وكلمة المرور وحاول مرة ثانية.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function verifyOtp() {
     if (busy) return;
     const normalized = normalizePhone(toEnglishDigits(phone));
@@ -132,7 +176,7 @@ export default function AuthScreen() {
       const { data, error } = await supabase.auth.verifyOtp({
         phone: normalized,
         token: code,
-        type: "sms",
+        type: pendingPhoneChange ? "phone_change" : "sms",
       });
       if (error) throw error;
       const userId = data.user?.id ?? data.session?.user.id;
@@ -140,7 +184,7 @@ export default function AuthScreen() {
         throw new Error("تم التحقق لكن تعذّر إنشاء جلسة الحساب. حاول مرة ثانية.");
       }
 
-      const [roleResult, profileResult] = await Promise.all([
+      setPendingPhoneChange(false);\n      const [roleResult, profileResult] = await Promise.all([
         supabase.from("user_roles").select("role").eq("user_id", userId),
         supabase.from("profiles").select("full_name").eq("id", userId).maybeSingle(),
         refresh(),
@@ -250,6 +294,20 @@ export default function AuthScreen() {
                 </AuthField>
                 <Text style={styles.hint}>سيُحوّل الرقم تلقائياً إلى الصيغة الدولية ‎+964 عند الإرسال.</Text>
                 <Button title={busy ? "جارٍ إرسال الرمز..." : "إرسال رمز التحقق"} onPress={sendOtp} loading={busy} style={styles.submit} />
+                {!isSignup ? (
+                  <Pressable onPress={() => setLegacyLinkVisible((visible) => !visible)} style={styles.resend}>
+                    <Text style={styles.textActionLabel}>عندي حساب سابق وأريد ربطه برمز التحقق</Text>
+                  </Pressable>
+                ) : null}
+                {!isSignup && legacyLinkVisible ? (
+                  <View style={styles.legacyLinkPanel}>
+                    <Text style={styles.hint}>هذا الربط لمرة واحدة للحسابات القديمة، ويحافظ على بيانات الحساب ورقمه التعريفي.</Text>
+                    <AuthField title="كلمة مرور الحساب السابق" icon="lock">
+                      <RealInput value={legacyPassword} onChangeText={setLegacyPassword} placeholder="كلمة المرور الحالية" secureTextEntry autoCapitalize="none" maxLength={128} style={styles.inputLtr} />
+                    </AuthField>
+                    <Button title={busy ? "جارٍ ربط الحساب..." : "تحقق وأرسل رمز الربط"} onPress={linkLegacyAccount} loading={busy} style={styles.submit} />
+                  </View>
+                ) : null}
               </View>
             </>
           ) : (
@@ -353,7 +411,7 @@ const styles = StyleSheet.create({
   phoneValue: { color: palette.ink, fontSize: 17, fontWeight: "800", textAlign: "center", paddingVertical: 14, backgroundColor: palette.surfaceSoft, borderRadius: 12 },
   hint: { color: palette.muted, fontSize: 11, fontWeight: "600", marginTop: 6, lineHeight: 18 },
   submit: { width: "100%", minHeight: 56, borderRadius: 12, marginTop: 8 },
-  resend: { alignSelf: "center", padding: 12 },
+  resend: { alignSelf: "center", padding: 12 },\n  legacyLinkPanel: { marginTop: 10, padding: 14, borderRadius: 12, borderWidth: 1, borderColor: palette.line, backgroundColor: palette.surfaceSoft },
   textActionLabel: { color: palette.brand, fontSize: 13, fontWeight: "800" },
   modalBackdrop: { flex: 1, backgroundColor: "rgba(0,0,0,0.55)", justifyContent: "center", padding: 24 },
   adminCard: { width: "100%", maxWidth: 420, alignSelf: "center", backgroundColor: palette.surface, borderRadius: 18, padding: 22, borderWidth: 1, borderColor: palette.line },
