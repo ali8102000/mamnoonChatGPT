@@ -135,8 +135,15 @@ const nativeAuthSource = await readSource("app/auth.tsx");
 if (!nativeAuthSource.includes('useState<Mode>("signup")')) {
   missing.push("Native auth must open in the same default signup mode as web.");
 }
-if (nativeAuthSource.includes("loginMethod") || !nativeAuthSource.includes("رقم الهاتف أو البريد")) {
-  missing.push("Native auth must use the web-equivalent combined phone/email sign-in field.");
+if (!nativeAuthSource.includes("supabase.auth.signInWithOtp") ||
+    !nativeAuthSource.includes("supabase.auth.verifyOtp") ||
+    !nativeAuthSource.includes('type: pendingPhoneChange ? "phone_change" : "sms"') ||
+    nativeAuthSource.includes("رقم الهاتف أو البريد")) {
+  missing.push("Native customer auth must use phone SMS OTP instead of the legacy combined phone/email password login.");
+}
+if (!nativeAuthSource.includes("دخول الإدارة") ||
+    !nativeAuthSource.includes("signInAdmin")) {
+  missing.push("Native customer auth must preserve the separate authorized admin sign-in.");
 }
 if (nativeAuthSource.includes('router.push("/welcome")')) {
   missing.push("Native sign-in must not show the obsolete manual welcome-entry link.");
