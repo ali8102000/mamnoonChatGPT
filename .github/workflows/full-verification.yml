@@ -114,11 +114,13 @@ jobs:
             UNIQUE (user_id, role)
           );
           SQL
-      - name: Apply auth profile trigger migration
+      - name: Apply auth profile trigger migrations
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/mamnoon_test
-        run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261117210000_auth_profile_trigger_fail_closed.sql
-      - name: Test phone normalization, duplicates, optional email and fallback accounts
+        run: |
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261117210000_auth_profile_trigger_fail_closed.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/migrations/20261201090000_preserve_phone_otp_contact_email.sql
+      - name: Test phone normalization, duplicates, optional email, OTP contact email and fallback accounts
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/mamnoon_test
         run: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f supabase/tests/auth_profile_trigger_migration.sql

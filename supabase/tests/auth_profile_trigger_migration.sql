@@ -14,6 +14,7 @@ DECLARE
   v_duplicate_id constant uuid := '10000000-0000-4000-8000-000000000004';
   v_bad_email_id constant uuid := '10000000-0000-4000-8000-000000000005';
   v_short_phone_id constant uuid := '10000000-0000-4000-8000-000000000006';
+  v_otp_phone_id constant uuid := '10000000-0000-4000-8000-000000000007';
 BEGIN
   INSERT INTO auth.users (id, email, raw_user_meta_data)
   VALUES (
@@ -53,6 +54,29 @@ BEGIN
   SELECT phone INTO v_phone FROM public.profiles WHERE id = v_auth_phone_id;
   IF v_phone <> '+9647801234567' THEN
     RAISE EXCEPTION 'auth.users.phone fallback failed: %', v_phone;
+  END IF;
+
+  -- Supabase Phone Auth creates phone-only users with a NULL Auth email.
+  -- The optional contact email must still be retained in profiles.email.
+  INSERT INTO auth.users (id, email, phone, raw_user_meta_data)
+  VALUES (
+    v_otp_phone_id,
+    NULL,
+    '+9647711234567',
+    jsonb_build_object(
+      'phone', '+9647711234567',
+      'full_name', 'OTP Phone User',
+      'contact_email', 'OTP@Example.COM'
+    )
+  );
+
+  SELECT phone, email INTO v_phone, v_email
+  FROM public.profiles WHERE id = v_otp_phone_id;
+  IF v_phone <> '+9647711234567' THEN
+    RAISE EXCEPTION 'phone OTP user phone was not normalized: %', v_phone;
+  END IF;
+  IF v_email <> 'otp@example.com' THEN
+    RAISE EXCEPTION 'phone OTP contact email was not preserved: %', v_email;
   END IF;
 
   INSERT INTO auth.users (id, email, raw_user_meta_data)
